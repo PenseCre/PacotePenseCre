@@ -188,6 +188,114 @@ namespace PacotePenseCre.Editor.BuildPipeline
             }
         }
 
+        /// <summary>Copies optional build extras after output cleanup and before packaging.</summary>
+        public static void AddAfterBuild(string[] buildScenes, BuildInfo buildInfo, BuildTarget target, string toAddString)
+        {
+            BuildZipOperation.EnsureCanBuild();
+            if (string.IsNullOrWhiteSpace(toAddString)) return;
+            if (target != BuildTarget.StandaloneWindows64)
+                throw new NotSupportedException("To add currently supports Windows 64-bit build output.");
+
+            if (toAddString.IndexOf('"') >= 0 && !Regex.IsMatch(toAddString.Trim(), @"\A""[^""\s][^""]*""(?:\s+""[^""\s][^""]*"")*\z"))
+            {
+                Debug.LogWarning("[BUILD] To add expects double-quoted absolute paths separated by spaces.");
+                return;
+            }
+
+            string sceneName = Path.GetFileNameWithoutExtension(buildScenes[0].Replace('\\', '/'));
+            string buildLocation = GetBuildDirectory(target, sceneName, buildInfo.Release);
+            var buildDirectory = new DirectoryInfo(buildLocation);
+            if (!buildDirectory.Exists)
+            {
+                Debug.LogWarning("[BUILD] To add could not find the build folder: " + buildLocation);
+                return;
+            }
+
+            foreach (string item in ParseQuotedItems(toAddString))
+            {
+                try
+                {
+                    CopyBuildExtra(item, buildDirectory);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException ||
+                                           ex is ArgumentException || ex is NotSupportedException ||
+                                           ex is System.Security.SecurityException)
+                {
+                    Debug.LogWarning($"[BUILD] To add skipped '{item}': {ex.Message}");
+                }
+            }
+        }
+
+        private static void CopyBuildExtra(string item, DirectoryInfo buildDirectory)
+        {
+            if (!Path.IsPathRooted(item) ||
+                (Path.DirectorySeparatorChar == '\\' && Path.GetPathRoot(item).Length < 3))
+                throw new ArgumentException("Use an absolute source path.");
+
+            string fullPath = Path.GetFullPath(item);
+            string source = fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string root = Path.GetPathRoot(fullPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (BuildZipWorker.PathComparer.Equals(source, root))
+                throw new ArgumentException("Select a named file or folder.");
+
+            FileAttributes attributes = GetBuildExtraAttributes(source);
+            bool isDirectory = (attributes & FileAttributes.Directory) != 0;
+            if (isDirectory && BuildZipWorker.IsWithin(buildDirectory.FullName, source))
+                throw new IOException("The source folder contains the build output.");
+
+            string destination = Path.Combine(buildDirectory.FullName, Path.GetFileName(source));
+            if (File.Exists(destination) || Directory.Exists(destination))
+                throw new IOException($"The destination already exists: {destination}");
+
+            // Stage outside the build root so a failed copy cannot appear in an archive.
+            string staging = Path.Combine(buildDirectory.Parent.FullName, ".pensecre-copy-" + Guid.NewGuid().ToString("N"));
+            string stagedItem = Path.Combine(staging, "item");
+            Directory.CreateDirectory(staging);
+            try
+            {
+                if (isDirectory)
+                {
+                    CopyBuildExtraDirectory(source, stagedItem, 1);
+                    Directory.Move(stagedItem, destination);
+                }
+                else
+                {
+                    File.Copy(source, stagedItem);
+                    File.Move(stagedItem, destination);
+                }
+
+                Debug.Log("[BUILD] Added to build: " + destination);
+            }
+            finally
+            {
+                FileTools.MakeFilesWritable(staging);
+                Directory.Delete(staging, true);
+            }
+        }
+
+        private static void CopyBuildExtraDirectory(string source, string destination, int depth)
+        {
+            if (depth > 128) throw new IOException("The source folder exceeds the ZIP directory depth limit.");
+
+            Directory.CreateDirectory(destination);
+            foreach (string entry in Directory.EnumerateFileSystemEntries(source))
+            {
+                string target = Path.Combine(destination, Path.GetFileName(entry));
+                if ((GetBuildExtraAttributes(entry) & FileAttributes.Directory) != 0)
+                    CopyBuildExtraDirectory(entry, target, depth + 1);
+                else
+                    File.Copy(entry, target);
+            }
+        }
+
+        private static FileAttributes GetBuildExtraAttributes(string path)
+        {
+            FileAttributes attributes = File.GetAttributes(path);
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
+                throw new IOException($"Symbolic links and reparse points are unsupported: {path}");
+            return attributes;
+        }
+
         public static List<string> ParseQuotedItems(string input)
         {
             var list = new List<string>();

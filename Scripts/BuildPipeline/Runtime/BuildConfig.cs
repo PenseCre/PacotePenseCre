@@ -11,6 +11,7 @@ namespace PacotePenseCre.BuildPipeline
         public int selectedSceneId;
         public string selectedScene;
         public string toDelete;
+        public string toAdd;
     }
 
     [Serializable]

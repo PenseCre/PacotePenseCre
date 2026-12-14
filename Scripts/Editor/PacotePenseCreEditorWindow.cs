@@ -220,13 +220,18 @@ namespace PacotePenseCre.Editor
                 }
                 EditorGUILayout.EndHorizontal();
 
-                bool showToDelete = _buildConfig.OneBuildPerScene || i == 0;
-                if (showToDelete)
+                if (_buildConfig.OneBuildPerScene || i == 0)
                 {
                     EditorGUILayout.BeginHorizontal();
                     GUILayout.Space(leftColumnPadding);
                     EditorGUILayout.LabelField("To delete", GUILayout.Width(leftColumnWidth - leftColumnPadding));
                     scenes[i].toDelete = EditorGUILayout.TextField(scenes[i].toDelete, GUILayout.ExpandWidth(true));
+                    EditorGUILayout.EndHorizontal();
+
+                    EditorGUILayout.BeginHorizontal();
+                    GUILayout.Space(leftColumnPadding);
+                    EditorGUILayout.LabelField(new GUIContent("To add", "Absolute file or folder paths in double quotes, separated by spaces."), GUILayout.Width(leftColumnWidth - leftColumnPadding));
+                    scenes[i].toAdd = EditorGUILayout.TextField(scenes[i].toAdd, GUILayout.ExpandWidth(true));
                     EditorGUILayout.EndHorizontal();
                 }
 
@@ -571,6 +576,7 @@ namespace PacotePenseCre.Editor
                         while (_buildingScene) yield return null;
                     }
                     Build.DeleteAfterBuild(buildScenes, info, BuildTarget.StandaloneWindows64, config.scenes[i].toDelete);
+                    Build.AddAfterBuild(buildScenes, info, BuildTarget.StandaloneWindows64, config.scenes[i].toAdd);
                     if (archive)
                     {
                         zipRequests.AddRange(Build.CreateZipRequests(buildScenes, info, BuildTarget.StandaloneWindows64, config));
