@@ -479,13 +479,32 @@ namespace PacotePenseCre.Editor
         /// Returns full path of first file with the extension in given path.
         /// </summary>
         /// <param name="extension">with the dot</param>
-        private string FindFirstFileWithExtension(string rootPath, string extension)
+        private static string FindFirstFileWithExtension(string rootPath, string extension)
         {
-            foreach (var file in Directory.EnumerateFiles(rootPath, "*.*", SearchOption.AllDirectories))
+            var root = new DirectoryInfo(rootPath);
+            var pending = new Stack<DirectoryInfo>();
+            pending.Push(root);
+            while (pending.Count > 0)
             {
-                if (Path.GetExtension(file).Equals(extension, StringComparison.OrdinalIgnoreCase))
+                var directory = pending.Pop();
+                try
                 {
-                    return file;
+                    if (directory != root && (directory.Attributes & FileAttributes.ReparsePoint) != 0)
+                        continue;
+
+                    foreach (var file in directory.EnumerateFiles("*" + extension))
+                    {
+                        if (file.Extension.Equals(extension, StringComparison.OrdinalIgnoreCase))
+                            return file.FullName;
+                    }
+
+                    var children = directory.GetDirectories();
+                    for (int i = children.Length - 1; i >= 0; i--)
+                        pending.Push(children[i]);
+                }
+                catch (Exception ex) when (ex is UnauthorizedAccessException || ex is IOException)
+                {
+                    // A protected or disappearing folder should not prevent installer discovery elsewhere.
                 }
             }
 
